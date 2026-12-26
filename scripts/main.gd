@@ -54,6 +54,26 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	update_selection(1)
 	hud.hide()
+	if "--release-smoke-test" in OS.get_cmdline_user_args():
+		call_deferred("_release_smoke_test")
+
+# Runs only when explicitly requested by the release pipeline. No save writes.
+func _release_smoke_test() -> void:
+	if not is_instance_valid(world) or not is_instance_valid(player) or not is_instance_valid(day_night) or not is_instance_valid(menu):
+		push_error("Release smoke: missing game components")
+		get_tree().quit(1)
+		return
+	if world.world_seed != 240619 or world.landmarks.size() != 2 or world.treasures_remaining() != 4 or not menu.visible:
+		push_error("Release smoke: terrain or menu failed startup checks")
+		get_tree().quit(1)
+		return
+	start_game()
+	if menu.visible or not player.controls_enabled:
+		push_error("Release smoke: start game failed")
+		get_tree().quit(1)
+		return
+	print("AMBERWILD_RELEASE_SMOKE_PASS")
+	get_tree().quit(0)
 
 func create_environment() -> void:
 	var env_node := WorldEnvironment.new()

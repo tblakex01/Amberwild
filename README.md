@@ -10,7 +10,9 @@ This is a self-contained prototype in the block-building genre, not a full Minec
 
 *Actual screenshot of the original prototype. The Dawn of the Relics expansion adds the day/night cycle, building tools and new ruins described below; updated graphical captures are pending.*
 
-**Play from source:** clone or download this repository, import `project.godot` in Godot 4.8, and press F5. A standalone executable is not included.
+**Windows portable builds:** see [GitHub Releases](https://github.com/tblakex01/Amberwild/releases). Once a version is published, download and extract `Amberwild-Windows-x64.zip`, then run `Amberwild.exe` (no editor needed). Automated Windows startup testing gates every release.
+
+**Play from source:** clone or download this repository, import `project.godot` in Godot 4.8, and press F5.
 
 ## Start playing
 
@@ -176,3 +178,7 @@ The world signals changes to its pending-block-edit state; the HUD subscribes ra
 The new tests validate lighting/time phases and light cap, building transactions/preview/blueprint guards, expanded procedural terrain and chamber accessibility, treasure restoration and legacy save migration, and integration of these systems in the production scene.
 
 Expansion verification: Godot 4.8 stable clean editor import; 10 day/night, 30 build-tools, 52 ruins/legacy migration and 20 combined scene checks; 32 original player, 46 original save, 23 unsaved-edit checks; startup and world geometry/collision/determinism tests; two real write failure cases and six safe-quit integrations all passed. Fresh graphical rendering and native Windows/macOS playtesting are not verified.
+
+## Building a Windows release
+
+Use **Actions → Windows release → Run workflow**, on `main`. Leave `release_tag` blank to build and test without publishing, or enter a new version such as `v0.1.0` to publish after validation. A version-tag push also triggers this workflow. The workflow verifies pinned Godot downloads, runs the headless tests in Linux, exports an embedded Windows x64 executable, verifies the ZIP, then launches it headlessly on a Windows runner. Only after those jobs pass does it publish the ZIP and SHA256SUMS.txt. It cannot replace a release that already exists. The executable is unsigned; desktop visual playtesting is separate.

@@ -1,0 +1,176 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (vMAJOR.MINOR.PATCH). Leave blank for build and smoke test only.'
+        type: string
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check release scope
+        env:
+          TAG_INPUT: ${{ inputs.release_tag }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF" == refs/tags/* ]]; then TAG_INPUT=${REF#refs/tags/}; fi
+          if [[ -n "$TAG_INPUT" ]]; then
+            [[ "$TAG_INPUT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use vMAJOR.MINOR.PATCH'; exit 1; }
+            [[ "$REF" == refs/heads/main || "$REF" == refs/tags/* ]] || { echo 'Release only main or version tags'; exit 1; }
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Godot 4.8
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          mkdir -p "$RUNNER_TEMP/godot"
+          cd "$RUNNER_TEMP/godot"
+          curl --fail --location --retry 3 --output editor.zip "$base/Godot_v4.8-stable_linux.x86_64.zip"
+          echo 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  editor.zip' | sha256sum -c -
+          unzip -q editor.zip
+          chmod +x Godot_v4.8-stable_linux.x86_64
+          ln -s Godot_v4.8-stable_linux.x86_64 godot
+          echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
+          ./godot --version
+      - name: Run isolated headless regression and startup tests
+        run: bash ci/test.sh
+      - name: Download and verify Windows export template and Godot notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          cd "$RUNNER_TEMP/godot"
+          curl --fail --location --retry 3 --output templates.tpz "$base/Godot_v4.8-stable_export_templates.tpz"
+          echo 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  templates.tpz' | sha256sum -c -
+          template_dir="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$template_dir"
+          unzip -j templates.tpz templates/windows_release_x86_64.exe -d "$template_dir"
+          curl --fail --location --retry 3 --output godot-source.tar.xz "$base/godot-4.8-stable.tar.xz"
+          echo 'c2686fa37cee39830d25424722d9d17a2c942e062efab5792cc0faeae43303d4  godot-source.tar.xz' | sha256sum -c -
+          python3 - <<'PY'
+          import pathlib, tarfile
+          with tarfile.open('godot-source.tar.xz', 'r:xz') as t:
+              for n in ('LICENSE.txt','COPYRIGHT.txt'):
+                  matches = [m for m in t if m.isfile() and len(pathlib.PurePosixPath(m.name).parts) == 2 and pathlib.PurePosixPath(m.name).name == n]
+                  if len(matches) != 1:
+                      raise SystemExit(f'Expected one Godot root {n}, got {len(matches)}')
+                  pathlib.Path('GODOT_'+n).write_bytes(t.extractfile(matches[0]).read())
+          PY
+          test -s GODOT_LICENSE.txt && test -s GODOT_COPYRIGHT.txt
+      - name: Export and package Windows x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/package/Amberwild" dist
+          godot --headless --path . --editor --import
+          godot --headless --path . --export-release 'Windows Desktop' "$RUNNER_TEMP/package/Amberwild/Amberwild.exe" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          if grep -Eq '(^|[[:space:]])(SCRIPT ERROR|ERROR):' "$RUNNER_TEMP/export.log"; then exit 1; fi
+          exe="$RUNNER_TEMP/package/Amberwild/Amberwild.exe"
+          test -s "$exe"
+          python3 - "$exe" <<'PY'
+          import pathlib,struct,sys
+          p=pathlib.Path(sys.argv[1]); data=p.read_bytes()
+          assert data[:2]==b'MZ', 'not a Windows executable'
+          pe=struct.unpack_from('<I',data,0x3c)[0]
+          assert data[pe:pe+4]==b'PE\0\0' and struct.unpack_from('<H',data,pe+4)[0]==0x8664,'not PE x64'
+          assert len(data)>10_000_000, 'unexpectedly small export'
+          PY
+          cp LICENSE "$RUNNER_TEMP/package/Amberwild/LICENSE.txt"
+          cp "$RUNNER_TEMP/godot/GODOT_LICENSE.txt" "$RUNNER_TEMP/godot/GODOT_COPYRIGHT.txt" "$RUNNER_TEMP/package/Amberwild/"
+          cp ci/PLAY-WINDOWS.txt "$RUNNER_TEMP/package/Amberwild/README.txt"
+          (cd "$RUNNER_TEMP/package" && zip -q -r "$GITHUB_WORKSPACE/dist/Amberwild-Windows-x64.zip" Amberwild)
+          (cd dist && sha256sum Amberwild-Windows-x64.zip > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: amberwild-windows-x64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  smoke-windows:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: amberwild-windows-x64
+          path: package
+      - name: Verify bundled executable launches standalone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = (Resolve-Path 'package/Amberwild-Windows-x64.zip').Path
+          $expected = ((Get-Content package/SHA256SUMS.txt -Raw) -split '\s+')[0]
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower() -ne $expected) { throw 'ZIP hash mismatch' }
+          $out = Join-Path $env:RUNNER_TEMP 'amberwild-smoke'
+          Expand-Archive -Path $zip -DestinationPath $out
+          $exe = Join-Path $out 'Amberwild/Amberwild.exe'
+          $log = Join-Path $out 'run.log'
+          $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList "--headless --log-file `"$log`" -- --release-smoke-test" -PassThru
+          if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'Amberwild launch timed out' }
+          if (Test-Path $log) { Get-Content $log }
+          if ($process.ExitCode -ne 0) { throw "Game exited $($process.ExitCode)" }
+          if (-not (Test-Path $log)) { throw 'No game log was produced' }
+          $output = Get-Content $log -Raw
+          if ($output -notmatch '(?m)^AMBERWILD_RELEASE_SMOKE_PASS\r?$' -or $output -match '(?m)(SCRIPT ERROR|ERROR):') { throw 'Exported game failed startup checks' }
+
+  publish:
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    needs: [build, smoke-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: amberwild-windows-x64
+          path: dist
+      - name: Publish verified ZIP and SHA256 checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_INPUT: ${{ inputs.release_tag }}
+          REF: ${{ github.ref }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF" == refs/tags/* ]]; then TAG_INPUT=${REF#refs/tags/}; fi
+          [[ "$TAG_INPUT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          # Fail closed if the release already exists. Never overwrite a published binary.
+          if gh release view "$TAG_INPUT" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo 'Release already exists; choose a new version tag.'; exit 1
+          fi
+          # Resolve both lightweight and annotated tag references to their commit.
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG_INPUT" >/dev/null 2>&1; then
+            existing=$(gh api "repos/$GH_REPO/commits/$TAG_INPUT" --jq '.sha')
+            if [[ "$existing" != "$REVISION" ]]; then
+              echo 'Existing tag does not point to the tested commit.'; exit 1
+            fi
+          fi
+          printf 'Windows x64 portable prototype, built with Godot 4.8. Extract the ZIP and run Amberwild.exe. No Godot editor installation required.\n\nAutomated Linux regression tests and native Windows headless startup smoke passed. Interactive graphical QA remains separate; executable is not code-signed.\n\nSource commit: %s\n' "$REVISION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG_INPUT" dist/Amberwild-Windows-x64.zip dist/SHA256SUMS.txt --repo "$GH_REPO" --target "$REVISION" --title "Amberwild: Dawn of the Relics $TAG_INPUT" --notes-file "$RUNNER_TEMP/notes.md"

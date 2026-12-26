@@ -1,3 +1,5 @@
 .godot/
 *.tmp
 exports/
+/dist/
+__pycache__/

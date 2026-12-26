@@ -1,0 +1,19 @@
+AMBERWILD: DAWN OF THE RELICS
+Windows x64 portable edition
+
+1. Extract the entire downloaded ZIP to a normal folder.
+2. Double-click Amberwild.exe. No Godot editor or installer is required.
+3. Choose ENTER THE WILD. Escape opens the menu. F5 saves; F9 loads.
+
+The build is not code-signed. If Windows shows a publisher warning, verify
+that the ZIP came from https://github.com/tblakex01/Amberwild/releases and
+compare its SHA-256 with the accompanying SHA256SUMS.txt. Never disable
+Windows security protections to run a build you do not trust.
+
+Controls: WASD or arrows, mouse look, Space jump, F fly, N time of day,
+left/right mouse remove/place, 1-8 material, Ctrl+Z undo, Ctrl+Y redo,
+B twice copy region, V paste, Escape menu, F5 save, F9 load.
+
+One local save slot is used. Back up an older save before overwriting it.
+For full controls, source, and test information see the repository README.
+The game is MIT licensed. Godot license and third-party notices are included.
